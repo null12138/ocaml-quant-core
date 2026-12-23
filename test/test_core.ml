@@ -130,3 +130,47 @@ let%expect_test "Orderbook BBO, spread, and sweep VWAP" =
     (Option.is_none miss);
   [%expect {| mid=0.495 spr=0.010 vwap=0.5067 used=2 miss=true |}]
 ;;
+
+let%expect_test "Fair_value TWAP integral variance & jump-diffusion tail" =
+  let m = Fair_value.default_crypto_twap in
+  (* 1. Pre-TWAP (tte=120s): jump-diffusion + basis floor curbs false certainty *)
+  let leg_pre =
+    Fair_value.legacy_gaussian_up ~spot_px:47_550.0 ~strike:47_400.0 ~sigma_1s:0.00018 ~tte_s:120.0
+  in
+  let new_pre =
+    Fair_value.price_up
+      m
+      { spot_px = 47_550.0
+      ; strike = 47_400.0
+      ; sigma_1s = 0.00018
+      ; tte_s = 120.0
+      ; twap_so_far = None
+      ; book_micro_px = None
+      }
+  in
+  (* 2. Inside 60s TWAP (tte=45s): exact remaining target + 1/3 integral variance *)
+  let new_in =
+    Fair_value.price_up
+      m
+      { spot_px = 47_500.0
+      ; strike = 47_400.0
+      ; sigma_1s = 0.00018
+      ; tte_s = 45.0
+      ; twap_so_far = Some 47_420.0
+      ; book_micro_px = None
+      }
+  in
+  let mp =
+    Fair_value.microprice ~bid_px:0.86 ~bid_sz:80.0 ~ask_px:0.88 ~ask_sz:20.0
+    |> Option.value_exn
+  in
+  printf
+    "pre: legacy=%.4f new=%.4f | in_twap: eff_target=%.1f z=%.2f fv=%.4f | mp=%.3f\n"
+    leg_pre
+    new_pre.fv_up
+    new_in.eff_target
+    new_in.z_score
+    new_in.fv_up
+    mp;
+  [%expect {| pre: legacy=0.9455 new=0.9551 | in_twap: eff_target=47393.3 z=3.88 fv=0.9921 | mp=0.876 |}]
+;;

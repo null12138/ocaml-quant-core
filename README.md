@@ -9,6 +9,7 @@ Designed for the **OCaml brain + thin C/Rust execution shell** architecture:
 
 ## Modules
 - `lib/twap.{mli,ml}` — Piecewise-constant sliding-window TWAP (`Fqueue`, O(1) amortized updates, no external mutation).
+- `lib/fair_value.{mli,ml}` — Research-backed TWAP + jump-diffusion + basis-uncertainty binary fair value and bounded L1 microprice.
 - `lib/orderbook.{mli,ml}` — Pure L2 orderbook (`Float.Map`) with BBO, mid, spread, and VWAP sweep cost estimator.
 - `lib/shield.{mli,ml}` — Binary/prediction-market fair-value pricing and latency-aware maker cancel-shield decisions.
 - `lib/risk.{mli,ml}` — Zero-leverage single-market exposure caps, consecutive-loss and session-loss circuit breakers.
