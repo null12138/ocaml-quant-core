@@ -174,3 +174,43 @@ let%expect_test "Fair_value TWAP integral variance & jump-diffusion tail" =
     mp;
   [%expect {| pre: legacy=0.9455 new=0.9551 | in_twap: eff_target=47393.3 z=3.88 fv=0.9921 | mp=0.876 |}]
 ;;
+
+let%expect_test "hf_maker: quote, thru1c, shield cancel, cap, settle" =
+  let p = Hf_maker.default_params ~margin:0.05 ~tte_hi_s:285.0 in
+  let s0 = Hf_maker.empty_state in
+  let q = Hf_maker.quote_bid p ~state:s0 ~side:Shield.Up ~fv_up:0.604 ~tte_s:180.0 in
+  (* Touch at 0.55 misses strict thru1c *)
+  let ev_miss, s1 =
+    Hf_maker.evaluate_trade
+      p ~state:s0 ~side:Shield.Up ~bid_px:0.55 ~trade_px:0.55 ~fv_up_lat:0.60 ~require_thru_1c:true
+  in
+  (* Toxic move: delayed FV drops to 0.555 -> shield cancels (edge 0.5c < 1c) *)
+  let ev_cxl, s2 =
+    Hf_maker.evaluate_trade
+      p ~state:s1 ~side:Shield.Up ~bid_px:0.55 ~trade_px:0.54 ~fv_up_lat:0.555 ~require_thru_1c:true
+  in
+  (* Safe thru1c fill at 0.54 while delayed FV holds at 0.59 -> fills & increments cap *)
+  let ev_fill, s3 =
+    Hf_maker.evaluate_trade
+      p ~state:s2 ~side:Shield.Up ~bid_px:0.55 ~trade_px:0.54 ~fv_up_lat:0.59 ~require_thru_1c:true
+  in
+  (* Second quote on same side is blocked by max_fills_per_side=1 *)
+  let q2 = Hf_maker.quote_bid p ~state:s3 ~side:Shield.Up ~fv_up:0.62 ~tte_s:160.0 in
+  let pnl_w = Hf_maker.settle_pnl ~shares:5.0 ~side:Shield.Up ~bid_px:0.55 ~winner:Shield.Up in
+  let pnl_l = Hf_maker.settle_pnl ~shares:5.0 ~side:Shield.Up ~bid_px:0.55 ~winner:Shield.Down in
+  print_s [%sexp (q : Hf_maker.action)];
+  print_s [%sexp (ev_miss : Hf_maker.fill_event)];
+  print_s [%sexp (ev_cxl : Hf_maker.fill_event)];
+  print_s [%sexp (ev_fill : Hf_maker.fill_event)];
+  print_s [%sexp (q2 : Hf_maker.action)];
+  printf "win=%.2f loss=%.2f up_fills=%d\n" pnl_w pnl_l s3.up_fills;
+  [%expect {|
+    (Quote_bid (side Up) (px 0.55) (fv 0.604) (shares 5))
+    No_hit
+    (Shield_cancel (side Up) (bid_px 0.55) (fv_lat 0.555)
+     (edge_lat 0.0050000000000000044))
+    (Filled (side Up) (bid_px 0.55) (trade_px 0.54) (fv_lat 0.59) (shares 5))
+    No_quote
+    win=2.25 loss=-2.75 up_fills=1
+    |}]
+;;
