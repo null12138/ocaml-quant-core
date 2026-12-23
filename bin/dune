@@ -1,0 +1,7 @@
+(executable
+ (name replay)
+ (public_name quant_replay)
+ (libraries base core quant_core)
+ (flags
+  (:standard -w +a-4-40-41-42-44-45-48-70 -warn-error +A))
+ (preprocess (pps ppx_jane)))

@@ -1,0 +1,7 @@
+(library
+ (name quant_core_test)
+ (libraries base core quant_core)
+ (flags
+  (:standard -w +a-4-40-41-42-44-45-48-70 -warn-error +A))
+ (inline_tests)
+ (preprocess (pps ppx_jane)))

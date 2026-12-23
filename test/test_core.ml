@@ -1,0 +1,111 @@
+open! Core
+open Quant_core
+
+let%expect_test "60s TWAP smooths piecewise-constant prices cleanly" =
+  let tw =
+    Twap.create ~window_ms:60_000
+    |> Twap.push ~ts_ms:0 ~px:100.0
+    |> Twap.push ~ts_ms:30_000 ~px:120.0
+  in
+  let v = Twap.value_at tw ~now_ms:60_000 |> Option.value_exn in
+  printf "twap=%.2f len=%d\n" v (Twap.length tw);
+  [%expect {| twap=110.00 len=2 |}]
+;;
+
+let%expect_test "Tail Maker quote and 18ms cancel shield" =
+  let params : Shield.params =
+    { px_lo = 0.85
+    ; px_hi = 0.96
+    ; tte_lo_s = 10.0
+    ; tte_hi_s = 90.0
+    ; min_edge = 0.02
+    ; shield_edge = 0.01
+    }
+  in
+  let q = Shield.decide_quote params ~fv_up:0.92 ~ask_up:0.91 ~ask_dn:0.12 ~tte_s:45.0 in
+  print_s [%sexp (q : Shield.quote_decision)];
+  let f_ok = Shield.check_fill_or_cancel params ~bid_side:Up ~bid_px:0.90 ~eff_px:0.89 ~fv_up_18ms:0.92 in
+  let f_cxl = Shield.check_fill_or_cancel params ~bid_side:Up ~bid_px:0.90 ~eff_px:0.89 ~fv_up_18ms:0.88 in
+  print_s [%sexp (f_ok : Shield.fill_decision)];
+  print_s [%sexp (f_cxl : Shield.fill_decision)];
+  [%expect {|
+    (Post_bid (side Up) (px 0.9) (fv 0.92) (edge 0.020000000000000018))
+    (Accept_fill (fv_18ms 0.92) (edge 0.020000000000000018))
+    (Cancel_toxic (fv_18ms 0.88) (bid_px 0.9) (eff_px 0.89)
+     (edge -0.020000000000000018))
+    |}]
+;;
+
+let%expect_test "Risk state machine enforces cap and circuit breakers" =
+  let cfg : Risk.config =
+    { max_single_market_frac = 0.10
+    ; max_consecutive_losses = 2
+    ; max_session_loss_usd = 15.0
+    }
+  in
+  let st = Risk.init ~bankroll_usd:100.0 in
+  print_s [%sexp (Risk.check_order cfg st ~order_usd:8.0 : (unit, string) Result.t)];
+  print_s [%sexp (Risk.check_order cfg st ~order_usd:12.0 : (unit, string) Result.t)];
+  let st = Risk.record_settlement cfg st ~pnl_usd:(-4.0) in
+  let st = Risk.record_settlement cfg st ~pnl_usd:(-4.0) in
+  print_s [%sexp (Risk.check_order cfg st ~order_usd:5.0 : (unit, string) Result.t)];
+  [%expect {|
+    (Ok ())
+    (Error "order $12.00 exceeds single-market cap $10.00")
+    (Error "HALTED: consecutive losses 2 hit limit 2")
+    |}]
+;;
+
+let%expect_test "OCaml -> C stub -> Rust libpm_executor.dylib round-trip" =
+  let fee1 = Ffi.taker_fee_usd ~filled_sh:6.106383 ~exec_px:0.47 ~fee_base:0.05 in
+  let fee2 = Ffi.taker_fee_usd ~filled_sh:9.391305 ~exec_px:0.23 ~fee_base:0.05 in
+  let resv = Ffi.worst_case_reserve_usd ~maker_usd:2.0 ~fee_base:0.05 in
+  printf "abi=%d fee1=%.6f fee2=%.6f reserve=%.2f\n" (Ffi.abi_version ()) fee1 fee2 resv;
+  [%expect {| abi=1 fee1=0.076055 fee2=0.083160 reserve=2.10 |}]
+;;
+
+let%expect_test "NegRisk evaluates real fees and orders thinnest leg first" =
+  let mk_leg ~token_id ~label ~ask ~ask_sz ~bid =
+    { Negrisk.token_id
+    ; label
+    ; best_ask = Some ask
+    ; ask_size = ask_sz
+    ; best_bid = Some bid
+    ; bid_size = 50.0
+    ; fee_rate = 0.01
+    ; fee_exponent = 1
+    ; accepting_orders = true
+    }
+  in
+  let ev : Negrisk.event =
+    { slug = "ecb-feb-2027"
+    ; neg_risk = true
+    ; augmented = false
+    ; legs =
+        [ mk_leg ~token_id:"a" ~label:"cut50" ~ask:0.05 ~ask_sz:100.0 ~bid:0.04
+        ; mk_leg ~token_id:"b" ~label:"cut25" ~ask:0.24 ~ask_sz:20.0 ~bid:0.23
+        ; mk_leg ~token_id:"c" ~label:"hold" ~ask:0.70 ~ask_sz:80.0 ~bid:0.69
+        ]
+    }
+  in
+  (match Negrisk.evaluate ev ~kind:Buy_all ~min_net_edge:0.002 ~min_size:5.0 with
+   | Error r -> print_s [%sexp (r : Negrisk.rejection)]
+   | Ok opp ->
+     printf
+       "sum=%.3f fee=%.5f net=%.5f sz=%.1f prof=$%.3f first=%s\n"
+       opp.sum_px
+       opp.fee_sum
+       opp.net_edge
+       opp.size
+       opp.est_profit_usd
+       (List.hd_exn opp.exec_order).token_id);
+  let bad_ev = { ev with augmented = true } in
+  print_s
+    [%sexp
+      (Negrisk.evaluate bad_ev ~kind:Buy_all ~min_net_edge:0.002 ~min_size:5.0
+       : (Negrisk.opportunity, Negrisk.rejection) Result.t)];
+  [%expect {|
+    sum=0.990 fee=0.00440 net=0.00560 sz=20.0 prof=$0.112 first=b
+    (Error Augmented_incomplete)
+    |}]
+;;

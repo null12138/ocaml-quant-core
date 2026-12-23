@@ -1,0 +1,10 @@
+(library
+ (name quant_core)
+ (public_name ocaml_quant_core)
+ (libraries base core)
+ (flags
+  (:standard -w +a-4-40-41-42-44-45-48-70 -warn-error +A))
+ (preprocess (pps ppx_jane))
+ (foreign_stubs
+  (language c)
+  (names ffi_stubs)))
