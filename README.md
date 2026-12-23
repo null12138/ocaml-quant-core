@@ -9,11 +9,14 @@ Designed for the **OCaml brain + thin C/Rust execution shell** architecture:
 
 ## Modules
 - `lib/twap.{mli,ml}` — Piecewise-constant sliding-window TWAP (`Fqueue`, O(1) amortized updates, no external mutation).
+- `lib/orderbook.{mli,ml}` — Pure L2 orderbook (`Float.Map`) with BBO, mid, spread, and VWAP sweep cost estimator.
 - `lib/shield.{mli,ml}` — Binary/prediction-market fair-value pricing and latency-aware maker cancel-shield decisions.
 - `lib/risk.{mli,ml}` — Zero-leverage single-market exposure caps, consecutive-loss and session-loss circuit breakers.
 - `lib/negrisk.{mli,ml}` — Multi-outcome bundle arbitrage evaluator with per-leg fee curves, completeness guards, thinnest-leg-first execution ordering, and partial-fill unwind estimation.
 - `lib/ffi.{mli,ml}` + `lib/ffi_stubs.c` — Portable stdlib C-ABI boundary (swap in a Rust `cdylib` or `libsecp256k1` in production).
 - `bin/replay.ml` — Zero-dependency JSONL replay CLI reusing the exact same library modules.
+
+See [`CONVENTIONS.md`](CONVENTIONS.md) for architecture boundaries, style rules, and how to add new modules.
 
 ## Quick start
 ```bash

@@ -109,3 +109,24 @@ let%expect_test "NegRisk evaluates real fees and orders thinnest leg first" =
     (Error Augmented_incomplete)
     |}]
 ;;
+
+let%expect_test "Orderbook BBO, spread, and sweep VWAP" =
+  let bk =
+    Orderbook.empty
+    |> Orderbook.replace_side ~side:Bid ~levels:[ 0.48, 10.0; 0.47, 25.0 ]
+    |> Orderbook.replace_side ~side:Ask ~levels:[ 0.50, 10.0; 0.52, 20.0 ]
+    |> Orderbook.set_level ~side:Bid ~px:0.49 ~size:5.0
+  in
+  let mid = Orderbook.mid bk |> Option.value_exn in
+  let spr = Orderbook.spread bk |> Option.value_exn in
+  let sw = Orderbook.sweep bk ~side:Ask ~size:15.0 ~require_full:true |> Option.value_exn in
+  let miss = Orderbook.sweep bk ~side:Ask ~size:100.0 ~require_full:true in
+  printf
+    "mid=%.3f spr=%.3f vwap=%.4f used=%d miss=%b\n"
+    mid
+    spr
+    sw.avg_px
+    sw.levels_used
+    (Option.is_none miss);
+  [%expect {| mid=0.495 spr=0.010 vwap=0.5067 used=2 miss=true |}]
+;;
